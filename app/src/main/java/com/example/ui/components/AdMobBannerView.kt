@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.content.Context
 import android.util.Log
 import android.view.ViewGroup
 import androidx.compose.foundation.background
@@ -30,12 +31,26 @@ import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.LoadAdError
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+
+fun isGooglePlayServicesAvailable(context: Context): Boolean {
+    return try {
+        GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) ==
+            ConnectionResult.SUCCESS
+    } catch (_: Throwable) {
+        false
+    }
+}
 
 @Composable
 fun AdMobBannerView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val gmsAvailable = remember(context) { isGooglePlayServicesAvailable(context) }
+    if (!gmsAvailable) return
+
     val bannerUnitId = remember(context) { context.getString(R.string.admob_banner_id) }
     var adViewRef by remember { mutableStateOf<AdView?>(null) }
 
@@ -80,7 +95,7 @@ fun AdMobBannerView(
                             )
                             adUnitId = bannerUnitId
                             setAdSize(
-                                AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(
+                                AdSize.getLargeAnchoredAdaptiveBannerAdSize(
                                     ctx,
                                     adWidthDp
                                 )

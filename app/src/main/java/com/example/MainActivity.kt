@@ -27,15 +27,15 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
 import com.example.model.ScreenOrientationMode
 import com.example.ui.MonitorScreen
 import com.example.ui.components.SplashIntroOverlay
+import com.example.ui.components.isGooglePlayServicesAvailable
 import com.example.ui.theme.EasyUsbCameraTheme
 import com.example.viewmodel.MonitorViewModel
 import com.google.android.gms.ads.MobileAds
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -48,18 +48,24 @@ class MainActivity : ComponentActivity() {
         // Keep screen on continuously while acting as an external HDMI monitor
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        // Initialize Google Mobile Ads SDK off the main thread safely (supports non-GMS devices gracefully)
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                MobileAds.initialize(applicationContext) {}
-            } catch (_: Throwable) {
-            }
-        }
-
         setContent {
             EasyUsbCameraTheme {
                 val settings by viewModel.displaySettings.collectAsStateWithLifecycle()
                 var showSplash by rememberSaveable { mutableStateOf(true) }
+
+                // Initialize Google Mobile Ads off the main thread only on GMS-enabled devices after splash
+                LaunchedEffect(showSplash) {
+                    if (!showSplash) {
+                        withContext(Dispatchers.IO) {
+                            try {
+                                if (isGooglePlayServicesAvailable(applicationContext)) {
+                                    MobileAds.initialize(applicationContext) {}
+                                }
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                }
 
                 // Dynamic screen orientation lock
                 LaunchedEffect(settings.orientationMode) {
@@ -88,7 +94,10 @@ class MainActivity : ComponentActivity() {
                     color = Color.Black
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        MonitorScreen(viewModel = viewModel)
+                        MonitorScreen(
+                            viewModel = viewModel,
+                            showBannerAd = !showSplash
+                        )
 
                         AnimatedVisibility(
                             visible = showSplash,

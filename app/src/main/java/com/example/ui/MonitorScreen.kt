@@ -71,6 +71,7 @@ import com.serenegiant.usb.UVCCamera
 @Composable
 fun MonitorScreen(
     viewModel: MonitorViewModel,
+    showBannerAd: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -380,8 +381,8 @@ fun MonitorScreen(
         }
         }
 
-        // Non-intrusive Anchored Banner Ad (hidden in fullscreen monitor mode)
-        if (!settings.isFullScreen) {
+        // Non-intrusive Anchored Banner Ad (deferred past splash & hidden in fullscreen monitor mode)
+        if (!settings.isFullScreen && showBannerAd) {
             AdMobBannerView()
         }
     }
