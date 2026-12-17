@@ -355,7 +355,7 @@ private fun ContactInfoSection(strings: StringsDefinition) {
 
         ContactCardTile(
             label = strings.websiteLabel,
-            value = "www.ismailhdmedia.blogspot.com",
+            value = "https://ismailtgdeveloper.blogspot.com/",
             icon = Icons.Default.Public,
             accentColor = SignalCyan,
             actionHint = strings.tapToOpen,
@@ -364,11 +364,11 @@ private fun ContactInfoSection(strings: StringsDefinition) {
                 try {
                     val intent = Intent(
                         Intent.ACTION_VIEW,
-                        Uri.parse("https://www.ismailhdmedia.blogspot.com")
+                        Uri.parse("https://ismailtgdeveloper.blogspot.com/")
                     )
                     context.startActivity(intent)
                 } catch (_: Throwable) {
-                    Toast.makeText(context, "www.ismailhdmedia.blogspot.com", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "https://ismailtgdeveloper.blogspot.com/", Toast.LENGTH_SHORT).show()
                 }
             }
         )
@@ -498,7 +498,27 @@ private fun ContactCardTile(
 
 @Composable
 private fun PrivacyPolicySection(strings: StringsDefinition) {
+    val context = LocalContext.current
+    val privacyPolicyUrl = "https://ismailtgdeveloper.blogspot.com/p/easy-usb-camera-privacy-policy.html"
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ContactCardTile(
+            label = strings.privacyPolicyUrlLabel,
+            value = privacyPolicyUrl,
+            icon = Icons.Default.Public,
+            accentColor = SignalCyan,
+            actionHint = strings.tapToOpen,
+            modifier = Modifier.testTag("privacy_policy_url_card"),
+            onClick = {
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(privacyPolicyUrl))
+                    context.startActivity(intent)
+                } catch (_: Throwable) {
+                    Toast.makeText(context, privacyPolicyUrl, Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+
         HighlightCard(
             title = strings.privacy1Title,
             body = strings.privacy1Body,

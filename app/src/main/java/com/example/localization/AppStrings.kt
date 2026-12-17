@@ -87,6 +87,7 @@ data class StringsDefinition(
     val privacy2Body: String,
     val privacy3Title: String,
     val privacy3Body: String,
+    val privacyPolicyUrlLabel: String,
 
     val piracy1Title: String,
     val piracy1Body: String,
@@ -196,6 +197,7 @@ val EnglishStrings = StringsDefinition(
     privacy2Body = "This app displays non-intrusive banner ads via Google AdMob, which uses internet connectivity and may collect Advertising ID and diagnostics per Google's Privacy Policy.",
     privacy3Title = "Permission Transparency",
     privacy3Body = "• USB Host & Camera: Stream live video from UVC HDMI capture cards.\n• Audio: Playback incoming HDMI audio through phone speaker.\n• Internet: Load Google AdMob banner ads.\n• MediaStore: Save snapshots to Pictures/EasyUSBCamera.",
+    privacyPolicyUrlLabel = "Full Privacy Policy (Web)",
 
     piracy1Title = "Genuine & Safe Software",
     piracy1Body = "This app is free to use and supported by Google AdMob banner ads. Avoid untrusted third-party modded APKs.",
@@ -302,6 +304,7 @@ val BengaliStrings = StringsDefinition(
     privacy2Body = "এই অ্যাপটি ফ্রি রাখতে Google AdMob ব্যানার বিজ্ঞাপন দেখানো হয়, যা Google-এর প্রাইভেসি নীতিমালা অনুযায়ী ইন্টারনেট ও Advertising ID ব্যবহার করতে পারে।",
     privacy3Title = "পারমিশনের স্বচ্ছ ব্যবহার",
     privacy3Body = "• USB Host ও Camera: ক্যাপচার কার্ড থেকে সরাসরি ভিডিও নেওয়ার জন্য।\n• Audio: HDMI অডিও স্পিকারে শোনার জন্য।\n• Internet: Google AdMob ব্যানার বিজ্ঞাপন লোড করার জন্য।\n• MediaStore: স্ন্যাপশট গ্যালারিতে সেভ করার জন্য।",
+    privacyPolicyUrlLabel = "সম্পূর্ণ প্রাইভেসি পলিসি (অনলাইন)",
 
     piracy1Title = "অরিজিনাল ও নিরাপদ সফটওয়্যার",
     piracy1Body = "অ্যাপটি সম্পূর্ণ ফ্রি এবং Google AdMob ব্যানার বিজ্ঞাপন সমর্থিত। কোনো ক্ষতিকর মডেড বা পাইরেটেড APK ব্যবহার থেকে বিরত থাকুন।",
