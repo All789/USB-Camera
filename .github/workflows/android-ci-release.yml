@@ -1,4 +1,4 @@
-name: Easy USB Camera Android CI & Release
+name: Easy USB Camera Android CI & Play Store Release
 
 on:
   push:
@@ -12,14 +12,29 @@ on:
       - main
       - master
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish a GitHub Release with APK & Play Store AAB"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: write
 
 jobs:
   build:
-    name: Test & Build APK / AAB
+    name: Test, Play Policy Check & Build APK / AAB
     runs-on: ubuntu-latest
+    outputs:
+      version_name: ${{ steps.meta.outputs.version_name }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      signing_mode: ${{ steps.signing.outputs.signing_mode }}
+      sha256_fingerprint: ${{ steps.verify.outputs.sha256 }}
 
     steps:
       - name: Checkout repository
@@ -34,17 +49,50 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare debug keystore and environment
+      - name: Accept Android SDK Licenses
+        run: |
+          SDKMANAGER=""
+          for candidate in \
+            "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" \
+            "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"; do
+            if [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Read App Version Metadata
+        id: meta
+        run: |
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          echo "version_name=${VERSION_NAME:-3.0}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE:-3}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare Gradle, Debug Keystore & Environment
         run: |
           if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
             base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storetype PKCS12 \
+              -keyalg RSA -keysize 2048 -validity 10000 -alias androiddebugkey \
+              -storepass android -keypass android \
+              -dname "CN=Android Debug, O=Android, C=US"
           fi
           if [ ! -f .env ]; then
             touch .env
           fi
-          chmod +x gradlew
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            echo "GRADLE_CMD=./gradlew" >> "$GITHUB_ENV"
+          else
+            echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+          fi
 
-      - name: Configure Release Signing
+      - name: Configure Release Signing (Play Store Upload Key)
         id: signing
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -59,7 +107,7 @@ jobs:
             echo "KEY_PASSWORD=$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
             echo "signing_mode=production" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::GitHub Secrets (RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD) not configured. Generating temporary CI keystore for release build verification."
+            echo "::warning::GitHub Secrets (RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD) are not set. Using a temporary CI keystore (do NOT upload temporary-signed builds to Google Play Store)."
             PASS="TempCiRelease2026!"
             keytool -genkeypair -v -keystore "$KEYSTORE_FILE" -storetype PKCS12 \
               -keyalg RSA -keysize 2048 -validity 365 -alias upload \
@@ -72,58 +120,122 @@ jobs:
           fi
 
       - name: Run Unit Tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: $GRADLE_CMD :app:testDebugUnitTest --stacktrace
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: $GRADLE_CMD :app:assembleDebug --stacktrace
 
-      - name: Build Signed Release APK & AAB
-        run: ./gradlew :app:assembleRelease :app:bundleRelease :app:lintVitalRelease --stacktrace
+      - name: Build Signed Release APK, Play Store AAB & Vital Lint
+        run: $GRADLE_CMD :app:assembleRelease :app:bundleRelease :app:lintVitalRelease --stacktrace
 
-      - name: Verify & Package Outputs
+      - name: Google Play Store Compliance Verification
         run: |
-          mkdir -p ci-artifacts
-          cp app/build/outputs/apk/debug/app-debug.apk ci-artifacts/Easy_USB_Camera-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk ci-artifacts/Easy_USB_Camera-release.apk
-          cp app/build/outputs/bundle/release/app-release.aab ci-artifacts/Easy_USB_Camera-release.aab
+          MANIFEST="app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml"
+          test -f "$MANIFEST"
 
+          # Ensure restricted legacy/unused permissions remain stripped
+          for BAD_PERM in MANAGE_EXTERNAL_STORAGE READ_EXTERNAL_STORAGE FOREGROUND_SERVICE; do
+            if grep -q "android.permission.${BAD_PERM}" "$MANIFEST"; then
+              echo "::error::Prohibited permission android.permission.${BAD_PERM} found in release manifest!"
+              exit 1
+            fi
+          done
+
+          # Ensure AdMob App ID metadata is present
+          if ! grep -q "com.google.android.gms.ads.APPLICATION_ID" "$MANIFEST"; then
+            echo "::error::AdMob APPLICATION_ID metadata missing from release manifest!"
+            exit 1
+          fi
+
+          # Verify 16KB ELF page alignment for all arm64-v8a native libraries (Android 15+ Play Store requirement)
+          python3 - <<'EOF'
+          import glob, os, struct, sys
+          paths = glob.glob("app/build/intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib/arm64-v8a/*.so")
+          if not paths:
+              print("No arm64-v8a native libraries found to verify.")
+              sys.exit(0)
+          failed = False
+          for p in sorted(paths):
+              with open(p, "rb") as f:
+                  ehdr = f.read(64)
+                  if ehdr[:4] != b"\x7fELF":
+                      continue
+                  e_phoff, = struct.unpack_from("<Q", ehdr, 32)
+                  e_phentsize, e_phnum = struct.unpack_from("<HH", ehdr, 54)
+                  aligns = []
+                  f.seek(e_phoff)
+                  for _ in range(e_phnum):
+                      ph = f.read(e_phentsize)
+                      p_type, = struct.unpack_from("<I", ph, 0)
+                      p_align, = struct.unpack_from("<Q", ph, 48)
+                      if p_type == 1:
+                          aligns.append(p_align)
+                  min_align = min(aligns) if aligns else 0
+                  print(f"{os.path.basename(p)}: PT_LOAD min_align={min_align} ({min_align // 1024}KB)")
+                  if min_align < 16384:
+                      print(f"::error::{os.path.basename(p)} is not 16KB aligned ({min_align} bytes)")
+                      failed = True
+          if failed:
+              sys.exit(1)
+          EOF
+
+      - name: Verify Signatures & Package Versioned Outputs
+        id: verify
+        run: |
+          VER_TAG="v${{ steps.meta.outputs.version_name }}-vc${{ steps.meta.outputs.version_code }}"
+          mkdir -p ci-artifacts
+          cp app/build/outputs/apk/debug/app-debug.apk "ci-artifacts/Easy_USB_Camera-${VER_TAG}-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "ci-artifacts/Easy_USB_Camera-${VER_TAG}-release.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "ci-artifacts/Easy_USB_Camera-${VER_TAG}-playstore.aab"
+
+          SHA256="unavailable"
           APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --verbose ci-artifacts/Easy_USB_Camera-release.apk
+            "$APKSIGNER" verify --verbose --print-certs "ci-artifacts/Easy_USB_Camera-${VER_TAG}-release.apk" | tee apksigner-output.txt
+            SHA256=$(grep -i "SHA-256 digest:" apksigner-output.txt | head -n 1 | awk '{print $NF}' || echo "unavailable")
           fi
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
 
           {
             echo "### Easy USB Camera Build Summary"
-            echo "- **Signing Mode:** ${{ steps.signing.outputs.signing_mode }}"
-            echo "- **Artifacts:** \`Easy_USB_Camera-release.apk\`, \`Easy_USB_Camera-release.aab\`, \`Easy_USB_Camera-debug.apk\`"
+            echo "- **Version:** \`${{ steps.meta.outputs.version_name }}\` (versionCode \`${{ steps.meta.outputs.version_code }}\`)"
+            echo "- **Signing Mode:** \`${{ steps.signing.outputs.signing_mode }}\`"
+            echo "- **Signer SHA-256:** \`$SHA256\`"
+            echo "- **Play Policy Checks:** Manifest permissions, AdMob App ID, 16KB ELF alignment, and \`lintVitalRelease\` passed"
+            echo "- **Artifacts:**"
+            echo "  - \`Easy_USB_Camera-${VER_TAG}-playstore.aab\` (Google Play Store)"
+            echo "  - \`Easy_USB_Camera-${VER_TAG}-release.apk\` (Direct Install / AppGallery)"
+            echo "  - \`Easy_USB_Camera-${VER_TAG}-debug.apk\` (Testing)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Unit Test Reports
+      - name: Upload Unit Test & Lint Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unit-test-reports
-          path: app/build/reports/tests/testDebugUnitTest/
+          name: test-and-lint-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-release*
           if-no-files-found: ignore
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Easy_USB_Camera-debug-apk
-          path: ci-artifacts/Easy_USB_Camera-debug.apk
+          name: Easy_USB_Camera-v${{ steps.meta.outputs.version_name }}-vc${{ steps.meta.outputs.version_code }}-debug-apk
+          path: ci-artifacts/*-debug.apk
 
-      - name: Upload Release APK & AAB Artifacts
+      - name: Upload Release APK & Play Store AAB Package
         uses: actions/upload-artifact@v4
         with:
           name: Easy_USB_Camera-release-package
           path: |
-            ci-artifacts/Easy_USB_Camera-release.apk
-            ci-artifacts/Easy_USB_Camera-release.aab
+            ci-artifacts/*-release.apk
+            ci-artifacts/*-playstore.aab
 
   release:
     name: Publish GitHub Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
     runs-on: ubuntu-latest
 
     steps:
@@ -133,10 +245,29 @@ jobs:
           name: Easy_USB_Camera-release-package
           path: release-files
 
+      - name: Determine Release Tag
+        id: tag
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag_name=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag_name=v${{ needs.build.outputs.version_name }}-vc${{ needs.build.outputs.version_code }}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.tag.outputs.tag_name }}
+          name: "Easy USB Camera v${{ needs.build.outputs.version_name }} (Build ${{ needs.build.outputs.version_code }})"
+          prerelease: ${{ needs.build.outputs.signing_mode != 'production' }}
           generate_release_notes: true
+          body: |
+            ## Easy USB Camera v${{ needs.build.outputs.version_name }} (`versionCode ${{ needs.build.outputs.version_code }}`)
+
+            - **Signing Mode:** `${{ needs.build.outputs.signing_mode }}`
+            - **Signer SHA-256:** `${{ needs.build.outputs.sha256_fingerprint }}`
+            - **Play Store File:** `*-playstore.aab`
+            - **Direct APK File:** `*-release.apk`
           files: |
-            release-files/Easy_USB_Camera-release.apk
-            release-files/Easy_USB_Camera-release.aab
+            release-files/*-release.apk
+            release-files/*-playstore.aab

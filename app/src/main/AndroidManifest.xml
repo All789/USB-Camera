@@ -4,7 +4,8 @@
 
     <uses-feature
         android:name="android.hardware.usb.host"
-        android:required="false" />
+        android:required="false"
+        tools:replace="android:required" />
     <uses-feature
         android:name="android.hardware.camera"
         android:required="false" />
@@ -18,6 +19,22 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- Google Play Policy Compliance: strip restricted legacy storage & unused foreground service
+         permissions merged from UVCAndroid AAR. Snapshots on Android 10+ use zero-permission MediaStore. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"
+        tools:node="replace" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE"
+        tools:node="remove" />
 
     <!-- Opt out of Privacy Sandbox AdServices permissions merged by play-services-ads
          to prevent onNullBinding android.adservices.MEASUREMENT_SERVICE on devices/emulators

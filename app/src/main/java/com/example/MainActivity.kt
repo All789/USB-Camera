@@ -34,10 +34,18 @@ import com.example.ui.components.isGooglePlayServicesAvailable
 import com.example.ui.theme.EasyUsbCameraTheme
 import com.example.viewmodel.MonitorViewModel
 import com.google.android.gms.ads.MobileAds
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 class MainActivity : ComponentActivity() {
+
+    private companion object {
+        val mobileAdsInitialized = AtomicBoolean(false)
+    }
 
     private val viewModel: MonitorViewModel by viewModels()
 
@@ -52,16 +60,33 @@ class MainActivity : ComponentActivity() {
             EasyUsbCameraTheme {
                 val settings by viewModel.displaySettings.collectAsStateWithLifecycle()
                 var showSplash by rememberSaveable { mutableStateOf(true) }
+                var adsReady by rememberSaveable { mutableStateOf(mobileAdsInitialized.get()) }
 
-                // Initialize Google Mobile Ads off the main thread only on GMS-enabled devices after splash
+                // Initialize Google Mobile Ads once off the main thread and await completion before mounting AdView
                 LaunchedEffect(showSplash) {
-                    if (!showSplash) {
-                        withContext(Dispatchers.IO) {
-                            try {
-                                if (isGooglePlayServicesAvailable(applicationContext)) {
-                                    MobileAds.initialize(applicationContext) {}
+                    if (!showSplash && !adsReady) {
+                        val gmsAvailable = withContext(Dispatchers.IO) {
+                            isGooglePlayServicesAvailable(applicationContext)
+                        }
+                        if (gmsAvailable) {
+                            if (mobileAdsInitialized.get()) {
+                                adsReady = true
+                            } else {
+                                withTimeoutOrNull(4_000L) {
+                                    withContext(Dispatchers.IO) {
+                                        suspendCancellableCoroutine { cont ->
+                                            try {
+                                                MobileAds.initialize(applicationContext) {
+                                                    mobileAdsInitialized.set(true)
+                                                    if (cont.isActive) cont.resume(Unit)
+                                                }
+                                            } catch (_: Throwable) {
+                                                if (cont.isActive) cont.resume(Unit)
+                                            }
+                                        }
+                                    }
                                 }
-                            } catch (_: Throwable) {
+                                adsReady = mobileAdsInitialized.get()
                             }
                         }
                     }
@@ -96,7 +121,7 @@ class MainActivity : ComponentActivity() {
                     Box(modifier = Modifier.fillMaxSize()) {
                         MonitorScreen(
                             viewModel = viewModel,
-                            showBannerAd = !showSplash
+                            showBannerAd = !showSplash && adsReady
                         )
 
                         AnimatedVisibility(

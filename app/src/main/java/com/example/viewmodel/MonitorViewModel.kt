@@ -320,10 +320,10 @@ class MonitorViewModel(application: Application) : AndroidViewModel(application)
     fun toggleTestPattern(is4K: Boolean = true) {
         val current = _videoSignalState.value
         if (current is VideoSignalState.Streaming && current.isTestPattern) {
-            stopAllStreams()
-            refreshConnectedDevices()
+            exitTestPattern()
         } else {
             stopAllStreams()
+            _displaySettings.update { it.copy(showOsd = true) }
             uvcEngine.startTestPattern(is4K = is4K) {
                 _videoSignalState.value = VideoSignalState.Streaming(
                     device = null,
@@ -335,7 +335,18 @@ class MonitorViewModel(application: Application) : AndroidViewModel(application)
                     isTestPattern = true
                 )
             }
+            triggerOsdAutoHide()
         }
+    }
+
+    /**
+     * Exits the SMPTE test pattern screen and returns cleanly to the Home / NoSignal view.
+     */
+    fun exitTestPattern() {
+        stopAllStreams()
+        _displaySettings.update { it.copy(showOsd = true, isFullScreen = false) }
+        _videoSignalState.value = VideoSignalState.NoDevice
+        refreshConnectedDevices()
     }
 
     fun setAspectRatio(mode: AspectRatioMode) {

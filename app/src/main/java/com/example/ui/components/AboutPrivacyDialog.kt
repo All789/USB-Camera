@@ -167,13 +167,13 @@ fun AboutPrivacyDialog(
                         Spacer(modifier = Modifier.width(6.dp))
 
                         IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.size(32.dp)
+                            onClick = onDismiss
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Close",
-                                tint = Color.White
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }

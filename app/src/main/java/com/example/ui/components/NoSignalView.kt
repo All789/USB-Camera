@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -25,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Cable
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PlayArrow
@@ -38,9 +40,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -49,9 +53,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.localization.getStrings
@@ -64,6 +70,7 @@ import com.example.ui.theme.MonitorTextPrimary
 import com.example.ui.theme.MonitorTextSecondary
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalCyan
+import com.example.ui.theme.SignalRed
 
 @Composable
 fun NoSignalView(
@@ -74,6 +81,7 @@ fun NoSignalView(
     onRefresh: () -> Unit,
     onStartTestPattern: () -> Unit,
     onOpenAboutPrivacy: () -> Unit,
+    onRequestExit: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = getStrings(language)
@@ -92,7 +100,8 @@ fun NoSignalView(
         modifier = modifier
             .fillMaxSize()
             .background(MonitorBackground)
-            .padding(16.dp),
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -102,7 +111,7 @@ fun NoSignalView(
                 .widthIn(max = 560.dp)
                 .verticalScroll(rememberScrollState())
         ) {
-            // Top Bar Row with App Badge & Language Switcher
+            // Top Bar Row with App Badge, Language Switcher & Exit Button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -111,11 +120,12 @@ fun NoSignalView(
                 // High-Tech Header Badge
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .clip(RoundedCornerShape(20.dp))
                         .background(MonitorSurfaceElevated)
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Tv,
@@ -129,33 +139,67 @@ fun NoSignalView(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
-                        letterSpacing = 1.2.sp
+                        letterSpacing = 0.8.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                // In-App Language Switcher Toggle Pill [ বাংলা | EN ]
+                Spacer(modifier = Modifier.width(6.dp))
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(MonitorSurfaceElevated)
-                        .border(1.dp, SignalCyan.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
-                        .clickable(onClick = onToggleLanguage)
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Language,
-                        contentDescription = "Language",
-                        tint = SignalCyan,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (language == AppLanguage.BENGALI) "বাংলা (BN)" else "English (EN)",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    // In-App Language Switcher Toggle Pill [ বাংলা | EN ]
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(MonitorSurfaceElevated)
+                            .border(1.dp, SignalCyan.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
+                            .clickable(onClick = onToggleLanguage)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .testTag("home_language_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Language,
+                            contentDescription = "Language",
+                            tint = SignalCyan,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (language == AppLanguage.BENGALI) "বাংলা" else "EN",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+
+                    // Direct Exit Button (opens Yes/No confirmation panel)
+                    IconButton(
+                        onClick = onRequestExit,
+                        modifier = Modifier.testTag("home_exit_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(SignalRed.copy(alpha = 0.16f))
+                                .border(1.dp, SignalRed.copy(alpha = 0.45f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                contentDescription = strings.exitApp,
+                                tint = SignalRed,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
 

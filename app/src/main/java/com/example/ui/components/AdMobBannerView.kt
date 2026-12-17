@@ -23,6 +23,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.ui.theme.MonitorBackground
 import com.example.ui.theme.SignalCyan
@@ -36,8 +39,9 @@ import com.google.android.gms.common.GoogleApiAvailability
 
 fun isGooglePlayServicesAvailable(context: Context): Boolean {
     return try {
-        GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) ==
-            ConnectionResult.SUCCESS
+        val status = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
+        status == ConnectionResult.SUCCESS ||
+            status == ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED
     } catch (_: Throwable) {
         false
     }
@@ -48,11 +52,29 @@ fun AdMobBannerView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val gmsAvailable = remember(context) { isGooglePlayServicesAvailable(context) }
     if (!gmsAvailable) return
 
     val bannerUnitId = remember(context) { context.getString(R.string.admob_banner_id) }
     var adViewRef by remember { mutableStateOf<AdView?>(null) }
+
+    DisposableEffect(lifecycleOwner, adViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            try {
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> adViewRef?.resume()
+                    Lifecycle.Event.ON_PAUSE -> adViewRef?.pause()
+                    else -> Unit
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -101,11 +123,16 @@ fun AdMobBannerView(
                                 )
                             )
                             adListener = object : AdListener() {
+                                override fun onAdLoaded() {
+                                    Log.d("AdMobBannerView", "AdMob banner loaded successfully")
+                                }
+
                                 override fun onAdFailedToLoad(error: LoadAdError) {
                                     Log.d("AdMobBannerView", "Banner ad load note: ${error.message} (code=${error.code})")
                                 }
                             }
                             loadAd(AdRequest.Builder().build())
+                            resume()
                             adViewRef = this
                         }
                     } catch (e: Throwable) {

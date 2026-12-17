@@ -24,7 +24,7 @@ data class MonitorDisplaySettings(
     val isAudioEnabled: Boolean = true,
     val isMuted: Boolean = false,
     val audioVolume: Float = 0.85f,
-    val isFullScreen: Boolean = true,
+    val isFullScreen: Boolean = false,
     val showOsd: Boolean = true,
     val language: AppLanguage = AppLanguage.BENGALI
 )

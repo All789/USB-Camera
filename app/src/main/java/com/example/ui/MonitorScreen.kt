@@ -27,11 +27,15 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +67,7 @@ import com.example.ui.components.PictureAdjustmentDialog
 import com.example.ui.components.VideoCanvasView
 import com.example.ui.theme.MonitorSurface
 import com.example.ui.theme.MonitorSurfaceElevated
+import com.example.ui.theme.OverlayBackground
 import com.example.ui.theme.SignalCyan
 import com.example.viewmodel.MonitorViewModel
 import com.serenegiant.usb.Size
@@ -114,13 +119,17 @@ fun MonitorScreen(
         }
     }
 
-    // Intercept Back button so the app doesn't exit immediately without confirmation
+    // Intercept Back button: exit Test Pattern back to Home first; on Home/Live show Exit Yes/No dialog
     BackHandler {
+        val currentSignal = signalState
         when {
             showResolutionPicker -> showResolutionPicker = false
             showAboutPrivacyDialog -> showAboutPrivacyDialog = false
             showPictureTuning -> showPictureTuning = false
             showExitDialog -> showExitDialog = false
+            currentSignal is VideoSignalState.Streaming && currentSignal.isTestPattern -> {
+                viewModel.exitTestPattern()
+            }
             else -> showExitDialog = true
         }
     }
@@ -161,6 +170,7 @@ fun MonitorScreen(
                     onRefresh = { viewModel.manualScanDevices() },
                     onStartTestPattern = { viewModel.toggleTestPattern() },
                     onOpenAboutPrivacy = { showAboutPrivacyDialog = true },
+                    onRequestExit = { showExitDialog = true },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -253,7 +263,7 @@ fun MonitorScreen(
                         .testTag("video_feed")
                 )
 
-                // OSD Top Bar (Status, FPS, Resolution, Audio VU, Fullscreen, Info, Language)
+                // OSD Top Bar (Back for Test Pattern, Status, FPS, Resolution, Audio VU, Fullscreen, Info, Language)
                 MonitorTopBar(
                     signalState = state,
                     settings = settings,
@@ -265,12 +275,49 @@ fun MonitorScreen(
                     onSelectResolutionClick = if (supportedSizes.isNotEmpty()) {
                         { showResolutionPicker = true }
                     } else null,
+                    onNavigateBack = if (state.isTestPattern) {
+                        { viewModel.exitTestPattern() }
+                    } else null,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
                 )
 
+                // Persistent subtle Back pill when OSD auto-hides during Test Pattern so user always has a Back switch
+                if (state.isTestPattern && !settings.showOsd) {
+                    val backLabel = getStrings(settings.language).backToHome
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .statusBarsPadding()
+                            .padding(start = 10.dp, top = 8.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(OverlayBackground)
+                            .border(1.dp, SignalCyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                            .clickable { viewModel.exitTestPattern() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("test_pattern_floating_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = backLabel,
+                            tint = SignalCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = backLabel,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
                 // OSD Bottom Bar (Aspect Ratio, Zoom, Orientation, Grid, Shutter)
+                val hideBannerForFullscreen = settings.isFullScreen
                 MonitorBottomBar(
                     settings = settings,
                     onSelectAspectRatio = { viewModel.setAspectRatio(it) },
@@ -284,7 +331,7 @@ fun MonitorScreen(
                         } else null
                         viewModel.captureSnapshot(hwBitmap)
                     },
-                    applyNavBarPadding = settings.isFullScreen,
+                    applyNavBarPadding = hideBannerForFullscreen || !showBannerAd,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
@@ -322,6 +369,7 @@ fun MonitorScreen(
                     },
                     onStartTestPattern = { viewModel.toggleTestPattern() },
                     onOpenAboutPrivacy = { showAboutPrivacyDialog = true },
+                    onRequestExit = { showExitDialog = true },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -381,8 +429,10 @@ fun MonitorScreen(
         }
         }
 
-        // Non-intrusive Anchored Banner Ad (deferred past splash & hidden in fullscreen monitor mode)
-        if (!settings.isFullScreen && showBannerAd) {
+        // Non-intrusive Anchored AdMob Banner (always shown on Home & non-fullscreen monitor; hidden only during immersive fullscreen streaming)
+        val shouldShowBanner = showBannerAd &&
+            (!settings.isFullScreen || signalState !is VideoSignalState.Streaming)
+        if (shouldShowBanner) {
             AdMobBannerView()
         }
     }

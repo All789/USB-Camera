@@ -25,7 +25,7 @@ class ExampleUnitTest {
     assertEquals(0.0f, settings.brightness, 0.001f)
     assertEquals(1.0f, settings.contrast, 0.001f)
     assertEquals(1.0f, settings.saturation, 0.001f)
-    assertTrue(settings.isFullScreen)
+    assertFalse(settings.isFullScreen)
     assertFalse(settings.isMuted)
   }
 
@@ -80,10 +80,14 @@ class ExampleUnitTest {
     assertTrue(bnStrings.exitDialogTitle.isNotEmpty())
     assertTrue(bnStrings.exitDialogYes.contains("হ্যাঁ"))
     assertTrue(bnStrings.exitDialogNo.contains("না"))
+    assertTrue(bnStrings.backToHome.isNotEmpty())
+    assertTrue(bnStrings.exitApp.isNotEmpty())
 
     val enStrings = com.example.localization.getStrings(com.example.model.AppLanguage.ENGLISH)
     assertTrue(enStrings.exitDialogTitle.isNotEmpty())
     assertTrue(enStrings.exitDialogYes.contains("Yes"))
     assertTrue(enStrings.exitDialogNo.contains("No"))
+    assertTrue(enStrings.backToHome.isNotEmpty())
+    assertTrue(enStrings.exitApp.isNotEmpty())
   }
 }
