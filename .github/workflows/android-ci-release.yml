@@ -1,4 +1,4 @@
-name: Easy USB Camera Android CI & Play Store Release
+name: Easy USB Camera Android CI & Signed Release
 
 on:
   push:
@@ -14,7 +14,12 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: "Publish a GitHub Release with APK & Play Store AAB"
+        description: "Publish a GitHub Release with signed APK, Play Store AAB & PEM certificate"
+        required: false
+        default: false
+        type: boolean
+      allow_temporary_keystore:
+        description: "Fallback to a temporary test keystore if GitHub Secrets are not set (do NOT upload to stores)"
         required: false
         default: false
         type: boolean
@@ -28,12 +33,13 @@ permissions:
 
 jobs:
   build:
-    name: Test, Play Policy Check & Build APK / AAB
+    name: Test, Play Policy Check & Build Signed APK / AAB
     runs-on: ubuntu-latest
     outputs:
       version_name: ${{ steps.meta.outputs.version_name }}
       version_code: ${{ steps.meta.outputs.version_code }}
       signing_mode: ${{ steps.signing.outputs.signing_mode }}
+      sha1_fingerprint: ${{ steps.verify.outputs.sha1 }}
       sha256_fingerprint: ${{ steps.verify.outputs.sha256 }}
 
     steps:
@@ -92,31 +98,87 @@ jobs:
             echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
           fi
 
-      - name: Configure Release Signing (Play Store Upload Key)
+      - name: Configure & Validate User Release Keystore
         id: signing
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          ALLOW_TEMP: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.allow_temporary_keystore == true) }}
         run: |
+          set -euo pipefail
           KEYSTORE_FILE="${{ runner.temp }}/upload-release.jks"
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_STORE_PASSWORD" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
+          CERT_PEM_FILE="${{ runner.temp }}/upload_certificate.pem"
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_STORE_PASSWORD" ]; then
+            EFFECTIVE_KEY_PASSWORD="${RELEASE_KEY_PASSWORD:-$RELEASE_STORE_PASSWORD}"
+
+            # Decode user's Base64 keystore cleanly (strip newlines/spaces)
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_FILE"
+
+            # Validate keystore integrity and store password immediately
+            if ! KEY_LIST=$(keytool -list -keystore "$KEYSTORE_FILE" -storepass "$RELEASE_STORE_PASSWORD" 2>&1); then
+              echo "::error::Failed to open your RELEASE_KEYSTORE_BASE64 with RELEASE_STORE_PASSWORD. Please verify the Base64 encoding and password in GitHub Secrets."
+              echo "$KEY_LIST"
+              exit 1
+            fi
+
+            # Auto-detect the PrivateKeyEntry alias (or use RELEASE_KEY_ALIAS if provided)
+            SOURCE_ALIAS="${RELEASE_KEY_ALIAS:-}"
+            if [ -z "$SOURCE_ALIAS" ]; then
+              SOURCE_ALIAS=$(printf '%s\n' "$KEY_LIST" | awk -F',' '/PrivateKeyEntry/ {gsub(/^[ \t]+|[ \t]+$/, "", $1); print $1; exit}')
+            fi
+
+            if [ -z "$SOURCE_ALIAS" ]; then
+              echo "::error::No PrivateKeyEntry found inside your keystore. Please check your .jks/.keystore file."
+              exit 1
+            fi
+
+            # Normalize alias to 'upload' in the temporary runner copy to match app/build.gradle.kts
+            if [ "$SOURCE_ALIAS" != "upload" ]; then
+              echo "Detected keystore alias '$SOURCE_ALIAS' — normalizing temporary runner copy to alias 'upload' for Gradle signing."
+              keytool -changealias \
+                -keystore "$KEYSTORE_FILE" \
+                -storepass "$RELEASE_STORE_PASSWORD" \
+                -keypass "$EFFECTIVE_KEY_PASSWORD" \
+                -alias "$SOURCE_ALIAS" \
+                -destalias upload
+            fi
+
+            # Export public upload certificate (.pem) for Google Play Console / Huawei AppGallery
+            keytool -exportcert -rfc \
+              -keystore "$KEYSTORE_FILE" \
+              -storepass "$RELEASE_STORE_PASSWORD" \
+              -alias upload \
+              -file "$CERT_PEM_FILE"
+
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$RELEASE_STORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$EFFECTIVE_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "CERT_PEM_PATH=$CERT_PEM_FILE" >> "$GITHUB_ENV"
             echo "signing_mode=production" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::GitHub Secrets (RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD) are not set. Using a temporary CI keystore (do NOT upload temporary-signed builds to Google Play Store)."
+            echo "Production release keystore verified and configured successfully."
+          elif [ "$ALLOW_TEMP" = "true" ]; then
+            echo "::warning::GitHub Secrets not found — using temporary keystore because PR/temporary mode was allowed."
             PASS="TempCiRelease2026!"
             keytool -genkeypair -v -keystore "$KEYSTORE_FILE" -storetype PKCS12 \
               -keyalg RSA -keysize 2048 -validity 365 -alias upload \
               -storepass "$PASS" -keypass "$PASS" \
               -dname "CN=Ismail Nurul Islam, OU=Ismail HD Media, O=Ismail HD Media, L=Dhaka, S=Dhaka, C=BD"
+            keytool -exportcert -rfc \
+              -keystore "$KEYSTORE_FILE" \
+              -storepass "$PASS" \
+              -alias upload \
+              -file "$CERT_PEM_FILE"
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$PASS" >> "$GITHUB_ENV"
+            echo "CERT_PEM_PATH=$CERT_PEM_FILE" >> "$GITHUB_ENV"
             echo "signing_mode=temporary" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Release keystore GitHub Secrets are missing! Please add RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD (and RELEASE_KEY_PASSWORD if different) in Settings -> Secrets and variables -> Actions."
+            exit 1
           fi
 
       - name: Run Unit Tests
@@ -187,25 +249,33 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk "ci-artifacts/Easy_USB_Camera-${VER_TAG}-debug.apk"
           cp app/build/outputs/apk/release/app-release.apk "ci-artifacts/Easy_USB_Camera-${VER_TAG}-release.apk"
           cp app/build/outputs/bundle/release/app-release.aab "ci-artifacts/Easy_USB_Camera-${VER_TAG}-playstore.aab"
+          if [ -f "${CERT_PEM_PATH:-}" ]; then
+            cp "$CERT_PEM_PATH" "ci-artifacts/upload_certificate.pem"
+          fi
 
+          SHA1="unavailable"
           SHA256="unavailable"
           APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -n "$APKSIGNER" ]; then
             "$APKSIGNER" verify --verbose --print-certs "ci-artifacts/Easy_USB_Camera-${VER_TAG}-release.apk" | tee apksigner-output.txt
+            SHA1=$(grep -i "SHA-1 digest:" apksigner-output.txt | head -n 1 | awk '{print $NF}' || echo "unavailable")
             SHA256=$(grep -i "SHA-256 digest:" apksigner-output.txt | head -n 1 | awk '{print $NF}' || echo "unavailable")
           fi
+          echo "sha1=$SHA1" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
 
           {
-            echo "### Easy USB Camera Build Summary"
+            echo "### Easy USB Camera Signed Build Summary"
             echo "- **Version:** \`${{ steps.meta.outputs.version_name }}\` (versionCode \`${{ steps.meta.outputs.version_code }}\`)"
             echo "- **Signing Mode:** \`${{ steps.signing.outputs.signing_mode }}\`"
+            echo "- **Signer SHA-1:** \`$SHA1\`"
             echo "- **Signer SHA-256:** \`$SHA256\`"
             echo "- **Play Policy Checks:** Manifest permissions, AdMob App ID, 16KB ELF alignment, and \`lintVitalRelease\` passed"
             echo "- **Artifacts:**"
             echo "  - \`Easy_USB_Camera-${VER_TAG}-playstore.aab\` (Google Play Store)"
-            echo "  - \`Easy_USB_Camera-${VER_TAG}-release.apk\` (Direct Install / AppGallery)"
-            echo "  - \`Easy_USB_Camera-${VER_TAG}-debug.apk\` (Testing)"
+            echo "  - \`Easy_USB_Camera-${VER_TAG}-release.apk\` (Huawei AppGallery / Direct Install)"
+            echo "  - \`upload_certificate.pem\` (Public Upload Certificate for Play Console / AppGallery)"
+            echo "  - \`Easy_USB_Camera-${VER_TAG}-debug.apk\` (Debug Testing)"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Unit Test & Lint Reports
@@ -224,18 +294,19 @@ jobs:
           name: Easy_USB_Camera-v${{ steps.meta.outputs.version_name }}-vc${{ steps.meta.outputs.version_code }}-debug-apk
           path: ci-artifacts/*-debug.apk
 
-      - name: Upload Release APK & Play Store AAB Package
+      - name: Upload Signed Release Package (APK, AAB & PEM)
         uses: actions/upload-artifact@v4
         with:
           name: Easy_USB_Camera-release-package
           path: |
             ci-artifacts/*-release.apk
             ci-artifacts/*-playstore.aab
+            ci-artifacts/upload_certificate.pem
 
   release:
     name: Publish GitHub Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    if: (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) && needs.build.outputs.signing_mode == 'production'
     runs-on: ubuntu-latest
 
     steps:
@@ -259,15 +330,17 @@ jobs:
         with:
           tag_name: ${{ steps.tag.outputs.tag_name }}
           name: "Easy USB Camera v${{ needs.build.outputs.version_name }} (Build ${{ needs.build.outputs.version_code }})"
-          prerelease: ${{ needs.build.outputs.signing_mode != 'production' }}
           generate_release_notes: true
           body: |
             ## Easy USB Camera v${{ needs.build.outputs.version_name }} (`versionCode ${{ needs.build.outputs.version_code }}`)
 
-            - **Signing Mode:** `${{ needs.build.outputs.signing_mode }}`
+            - **Signing Mode:** `production` (Signed with your Upload Keystore)
+            - **Signer SHA-1:** `${{ needs.build.outputs.sha1_fingerprint }}`
             - **Signer SHA-256:** `${{ needs.build.outputs.sha256_fingerprint }}`
-            - **Play Store File:** `*-playstore.aab`
-            - **Direct APK File:** `*-release.apk`
+            - **Google Play Store:** `*-playstore.aab`
+            - **Huawei AppGallery / Direct APK:** `*-release.apk`
+            - **Public Upload Certificate:** `upload_certificate.pem`
           files: |
             release-files/*-release.apk
             release-files/*-playstore.aab
+            release-files/upload_certificate.pem
