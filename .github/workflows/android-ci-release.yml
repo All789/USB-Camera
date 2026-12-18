@@ -101,10 +101,10 @@ jobs:
       - name: Configure & Validate User Release Keystore
         id: signing
         env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 || secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.RELEASE_KEY_ALIAS }}
           ALLOW_TEMP: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.allow_temporary_keystore == true) }}
         run: |
           set -euo pipefail
@@ -119,12 +119,12 @@ jobs:
 
             # Validate keystore integrity and store password immediately
             if ! KEY_LIST=$(keytool -list -keystore "$KEYSTORE_FILE" -storepass "$RELEASE_STORE_PASSWORD" 2>&1); then
-              echo "::error::Failed to open your RELEASE_KEYSTORE_BASE64 with RELEASE_STORE_PASSWORD. Please verify the Base64 encoding and password in GitHub Secrets."
+              echo "::error::Failed to open your KEYSTORE_BASE64 with STORE_PASSWORD. Please verify the Base64 encoding and password in GitHub Secrets."
               echo "$KEY_LIST"
               exit 1
             fi
 
-            # Auto-detect the PrivateKeyEntry alias (or use RELEASE_KEY_ALIAS if provided)
+            # Auto-detect the PrivateKeyEntry alias (or use KEY_ALIAS if provided)
             SOURCE_ALIAS="${RELEASE_KEY_ALIAS:-}"
             if [ -z "$SOURCE_ALIAS" ]; then
               SOURCE_ALIAS=$(printf '%s\n' "$KEY_LIST" | awk -F',' '/PrivateKeyEntry/ {gsub(/^[ \t]+|[ \t]+$/, "", $1); print $1; exit}')
@@ -136,7 +136,8 @@ jobs:
             fi
 
             # Normalize alias to 'upload' in the temporary runner copy to match app/build.gradle.kts
-            if [ "$SOURCE_ALIAS" != "upload" ]; then
+            LOWER_ALIAS=$(printf '%s' "$SOURCE_ALIAS" | tr '[:upper:]' '[:lower:]')
+            if [ "$LOWER_ALIAS" != "upload" ]; then
               echo "Detected keystore alias '$SOURCE_ALIAS' — normalizing temporary runner copy to alias 'upload' for Gradle signing."
               keytool -changealias \
                 -keystore "$KEYSTORE_FILE" \
@@ -177,7 +178,10 @@ jobs:
             echo "CERT_PEM_PATH=$CERT_PEM_FILE" >> "$GITHUB_ENV"
             echo "signing_mode=temporary" >> "$GITHUB_OUTPUT"
           else
-            echo "::error::Release keystore GitHub Secrets are missing! Please add RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD (and RELEASE_KEY_PASSWORD if different) in Settings -> Secrets and variables -> Actions."
+            MISSING=""
+            [ -z "$RELEASE_KEYSTORE_BASE64" ] && MISSING="${MISSING} RELEASE_KEYSTORE_BASE64"
+            [ -z "$RELEASE_STORE_PASSWORD" ] && MISSING="${MISSING} RELEASE_STORE_PASSWORD"
+            echo "::error::Missing Repository Secret(s):${MISSING}. Add them under Settings -> Secrets and variables -> Actions -> Repository secrets (not Variables or Environment secrets)."
             exit 1
           fi
 
